@@ -2,6 +2,7 @@
 
 import { execFileSync } from 'node:child_process'
 import { chmodSync, cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { buildWindowsAccelerator } from '../../../native/windows-accelerator/scripts/build.mjs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -89,7 +90,13 @@ async function main(): Promise<void> {
     const assets = join(import.meta.dirname, '..', '..', '..', 'packages', 'boot', 'app-boot', 'assets')
     cpSync(join(assets, 'module-pack-hook.mjs'), join(packDir, 'hook.mjs'))
     cpSync(join(assets, 'module-pack-register.mjs'), join(packDir, 'register.mjs'))
-    await buildModulePack(runtimeDir, { packPath: join(packDir, 'modules.bin') })
+    if (target.platform === 'win32' && process.env.DSH_DESKTOP_WINDOWS_FAST_LAUNCHER === '1') {
+      const { packExe } = buildWindowsAccelerator({ destination: join(RUNTIME_ROOT, 'native') })
+      const packPath = join(packDir, 'modules.bin')
+      execFileSync(packExe, ['--out', packPath, join(runtimeDir, 'node_modules')], { stdio: 'inherit' })
+    } else {
+      await buildModulePack(runtimeDir, { packPath: join(packDir, 'modules.bin') })
+    }
   })
   writeFileSync(join(RUNTIME_ROOT, 'versions.json'), `${JSON.stringify({
     schemaVersion: 1,

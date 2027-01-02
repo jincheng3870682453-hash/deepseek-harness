@@ -114,6 +114,23 @@ ManifestDPIAware true
   !define MUI_PAGE_CUSTOMFUNCTION_LEAVE InstallerProgressLeave
 !macroend
 
+!macro customInstall
+  ; Optional Windows native accelerator: repoint shell shortcuts only when shipped.
+  ${If} ${FileExists} "$INSTDIR\resources\native\dsh-fast.exe"
+    ${If} $newStartMenuLink != ""
+      CreateShortCut "$newStartMenuLink" "$INSTDIR\resources\native\dsh-fast.exe" "" "$INSTDIR\resources\native\dsh-fast.exe" 0 "" "" "${APP_DESCRIPTION}"
+      ClearErrors
+      WinShell::SetLnkAUMI "$newStartMenuLink" "${APP_ID}"
+    ${EndIf}
+    ${If} ${FileExists} "$newDesktopLink"
+      CreateShortCut "$newDesktopLink" "$INSTDIR\resources\native\dsh-fast.exe" "" "$INSTDIR\resources\native\dsh-fast.exe" 0 "" "" "${APP_DESCRIPTION}"
+      ClearErrors
+      WinShell::SetLnkAUMI "$newDesktopLink" "${APP_ID}"
+    ${EndIf}
+    StrCpy $launchLink "$INSTDIR\resources\native\dsh-fast.exe"
+  ${EndIf}
+!macroend
+
 !macro customFinishPage
   ; The final instfiles page keeps its controls until the user dismisses it.
 !macroend
