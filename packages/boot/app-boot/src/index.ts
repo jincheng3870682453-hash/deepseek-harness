@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs'
 import { inspect, parseEnv } from 'node:util'
 import { captureStartupComposition, type StartupCompositionDiagnostic } from './startup-diagnostics.ts'
 export type { StartupCompositionDiagnostic, StartupPluginState, StartupServiceState } from './startup-diagnostics.ts'
-import { basename, dirname, isAbsolute, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { Context, FiberError, type Fiber, type FiberState } from '@deepseek-ai/cordis'
 import Loader, {
   EntryTree, EntryValidationError, formatIssues, relocate, validateOptions, type Entry, type EntryGroup, type EntryOptions,
@@ -30,9 +30,11 @@ export {
 import { prepareProfilePatches } from './compatibility-preflight.ts'
 import { ProfileRuntimeResolution, type RuntimeResolution } from './profile.ts'
 import { isGroupRow } from './group-row.ts'
+import { cacheKey, readStartupCache, writeStartupCache } from './startup-cache.ts'
 import { ResolutionRestartRequired } from './profile-resolution/resolver.ts'
 export { prepareProfileEntries, prepareProfilePatches } from './compatibility-preflight.ts'
 export { readPluginMeta, resolvePluginResource } from './package-meta.ts'
+export { buildModulePack, type ModulePackOptions, type ModulePackResult } from './module-pack.ts'
 export { generateConfigSchema, type ConfigSchemaDump, type NativeConfigSchema } from './config-schema/index.ts'
 export { createConfigProjector, LOADER_EXPRESSION_SCHEMA, type ConfigProjection } from './config-schema/projector.ts'
 export { isNativeConfigSchema } from './config-schema/native.ts'
@@ -657,6 +659,22 @@ function anchorInsertedPluginNames(patches: PatchOptions[], file: string): Patch
  * @returns the parsed patch list.
  */
 function parsePatchList(
+  binName: string, file: string, content: string, label: string,
+): PatchOptions[] {
+  if (process.env.DSH_STARTUP_CACHE !== '0') {
+    const cacheDir = join(resolveDshHome(), 'cache', 'startup-v1', 'patches')
+    const key = cacheKey('patches', binName, label, resolve(file), content)
+    const isPatches = (value: unknown): value is PatchOptions[] => Array.isArray(value)
+    const cached = readStartupCache<PatchOptions[]>(cacheDir, key, isPatches)
+    if (cached !== undefined) return cached
+    const result = parsePatchListCompute(binName, file, content, label)
+    writeStartupCache(cacheDir, key, result)
+    return result
+  }
+  return parsePatchListCompute(binName, file, content, label)
+}
+
+function parsePatchListCompute(
   binName: string, file: string, content: string, label: string,
 ): PatchOptions[] {
   let parsed: unknown

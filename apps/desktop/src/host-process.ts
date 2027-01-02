@@ -1,6 +1,8 @@
 /** Electron Node-mode child lifecycle for the shared Web application. */
 
 import { spawn, type ChildProcess, type Serializable } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
 import { DesktopParentAuthentication } from './parent-authentication.ts'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -258,7 +260,10 @@ export class DesktopHostProcess {
     if (this.child !== undefined) return this.readyPromise
     const entry = join(this.runtimeDir, 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'index.js')
     const { inspectPort, primaryRuntime, packageManager, frameReceiverPath, environment = process.env, channels = [] } = this.options
+    const modulePackRegister = join(this.runtimeDir, 'module-pack', 'register.mjs')
+    const useModulePack = process.env.DSH_MODULE_PACK !== '0' && existsSync(modulePackRegister)
     const child = spawn(this.node, [
+      ...(useModulePack ? [`--import=${pathToFileURL(modulePackRegister).href}`] : []),
       '--expose-internals',
       ...(inspectPort === undefined ? [] : [`--inspect=127.0.0.1:${String(inspectPort)}`]),
       entry,

@@ -41,11 +41,14 @@ function identityField(manifest: Record<string, unknown>, field: 'name' | 'versi
  * @returns the validated runtime semantic version, preserving its exact spelling.
  * @throws if package.json cannot be read or its version is missing or invalid.
  */
+let cachedRuntimeVersion: string | undefined
+
 export function getDshRuntimeVersion(): string {
+  if (cachedRuntimeVersion !== undefined) return cachedRuntimeVersion
   // The executable's virtual filesystem intercepts string paths, not URL arguments.
   const filename = fileURLToPath(new URL('../package.json', import.meta.url))
   const manifest = objectOf(JSON.parse(fs.readFileSync(filename, 'utf8')), 'app-boot package.json')
-  return runtimeVersionOf(Object.hasOwn(manifest, 'version') ? manifest.version : undefined)
+  return cachedRuntimeVersion = runtimeVersionOf(Object.hasOwn(manifest, 'version') ? manifest.version : undefined)
 }
 
 function satisfies(runtimeVersion: string, range: string): boolean {

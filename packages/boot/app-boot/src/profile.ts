@@ -18,12 +18,14 @@ import {
 } from '@deepseek-ai/dsh-official-bundles'
 import { migrateCuaBundle } from './migrate-cua.ts'
 import { assertBundlePlatform } from './bundle-platform.ts'
-import { evaluatePluginCompatibility, pluginCompatibilityWarning } from './plugin-compatibility.ts'
+import { evaluatePluginCompatibility, getDshRuntimeVersion, pluginCompatibilityWarning } from './plugin-compatibility.ts'
 import { readProfileVersionExemptions } from './profile-compatibility.ts'
 import { loadOverlayPatches } from './index.ts'
 import { realModuleDirectory } from './profile-resolution/legacy-links.ts'
 import { barePackageName } from './profile-resolution/resolver.ts'
 import { isGroupRow } from './group-row.ts'
+import { readManifestJson } from './manifest-cache.ts'
+import { cacheKey, fileWitness, readStartupCache, writeStartupCache } from './startup-cache.ts'
 
 /** Directory under the Harness home holding every profile. */
 export const PROFILES_DIR = 'profiles'
@@ -323,7 +325,7 @@ function pointsInto(link: string, root: string): boolean {
 
 /** Read one package manifest while traversing a dependency graph. */
 function readPackageManifest(anchor: string): ProfileManifest {
-  return JSON.parse(readFileSync(anchor, 'utf8')) as ProfileManifest
+  return readManifestJson<ProfileManifest>(anchor)
 }
 
 /** Return dependency names that may be imported by a loader-visible plugin. */
@@ -343,6 +345,31 @@ function collectInstallationScopePackages(
 } {
   // Real declaring paths keep workspace symlinks under node_modules from disabling tsx path mappings.
   const canonicalAnchor = join(realModuleDirectory(dirname(installAnchor)), basename(installAnchor))
+  const cacheDir = join(resolveDshHome(), 'cache', 'startup-v1', 'scope')
+  const cacheDisabled = process.env.DSH_STARTUP_CACHE === '0'
+  const cacheId = cacheKey('scope', canonicalAnchor, ...[...skippedBundles].sort())
+  interface ScopeCacheValue {
+    readonly links: readonly (readonly [string, string])[]
+    readonly declarers: readonly (readonly [string, string])[]
+    readonly versions: readonly (readonly [string, string | undefined])[]
+  }
+  const isScopeValue = (value: unknown): value is ScopeCacheValue => {
+    if (typeof value !== 'object' || value === null) return false
+    const record = value as Record<string, unknown>
+    return Array.isArray(record.links) && Array.isArray(record.declarers) && Array.isArray(record.versions)
+  }
+  if (!cacheDisabled) {
+    const cached = readStartupCache<ScopeCacheValue>(cacheDir, cacheId, isScopeValue)
+    if (cached !== undefined) {
+      return {
+        packageNames: new Set(cached.links.map(([name]) => name)),
+        packageDirs: new Map(cached.links),
+        declarers: new Map(cached.declarers),
+        versions: new Map(cached.versions),
+      }
+    }
+  }
+  const visited: string[] = [canonicalAnchor]
   const appManifest = readPackageManifest(canonicalAnchor)
   const links = new Map<string, string>()
   const declarers = new Map<string, string>()
@@ -380,8 +407,18 @@ function collectInstallationScopePackages(
       links.set(dep, dir)
       declarers.set(dep, next.anchor)
       versions.set(dep, manifest.version)
+      visited.push(manifestPath)
       queue.push({ anchor: manifestPath, manifest })
     }
+  }
+  if (!cacheDisabled) {
+    const witnesses = [
+      fileWitness(dirname(installAnchor) + sep + 'node_modules'),
+      ...visited.map(fileWitness),
+    ].filter((witness) => witness !== undefined)
+    writeStartupCache<ScopeCacheValue>(cacheDir, cacheId, {
+      links: [...links], declarers: [...declarers], versions: [...versions],
+    }, witnesses)
   }
   return { packageNames: new Set(links.keys()), packageDirs: links, declarers, versions }
 }
@@ -795,6 +832,7 @@ export function loadProfileDirectory(
   const layers: ProfileLayer[] = []
   const skippedBundles: SkippedBundle[] = []
   const exemptions = bundles.length === 0 ? {} : readProfileVersionExemptions(dir)
+  let runtimeVersion: string | undefined
   for (const packageName of bundles) {
     try {
       const packageDir = resolveBundleDir(binName, packageName, installAnchor, dir)
@@ -805,7 +843,8 @@ export function loadProfileDirectory(
       }
       assertBundlePlatform(bundle.platforms, process.platform)
       // A bundle is not a plugin row, so row admission never reads its own dsh requirements.
-      const issue = evaluatePluginCompatibility(bundleManifest, exemptions)
+      runtimeVersion ??= getDshRuntimeVersion()
+      const issue = evaluatePluginCompatibility(bundleManifest, exemptions, runtimeVersion)
       if (issue !== undefined && !issue.exempted) throw new Error(pluginCompatibilityWarning(issue))
       const patchPaths = bundlePatchPaths(packageDir, bundle)
       const patches = patchPaths.flatMap(patchPath => loadOverlayPatches(binName, patchPath))

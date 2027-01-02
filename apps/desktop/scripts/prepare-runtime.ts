@@ -14,6 +14,7 @@ import { packagingStep } from './packaging-step.mjs'
 import { preparePrimaryRuntime } from './prepare-primary-runtime.ts'
 import { prepareDesktopCli } from './prepare-cli.ts'
 import { prepareCommandLink } from './prepare-command-link.ts'
+import { buildModulePack } from '@deepseek-ai/dsh-app-boot'
 
 const BUILD_PATHS = resolveDesktopTargetBuildPaths()
 const RUNTIME_ROOT = BUILD_PATHS.runtime
@@ -81,6 +82,15 @@ async function main(): Promise<void> {
   const { pnpm } = await readPrimaryRuntime(join(RUNTIME_ROOT, 'primary-runtime'))
   if (pnpm === undefined) throw new Error('desktop runtime: primary-runtime manifest has no pnpm version')
   await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'prepare:cli', async () => { prepareCli(target) })
+  await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'prepare:module-pack', async () => {
+    const runtimeDir = join(RUNTIME_ROOT, 'dsh')
+    const packDir = join(runtimeDir, 'module-pack')
+    mkdirSync(packDir, { recursive: true })
+    const assets = join(import.meta.dirname, '..', '..', '..', 'packages', 'boot', 'app-boot', 'assets')
+    cpSync(join(assets, 'module-pack-hook.mjs'), join(packDir, 'hook.mjs'))
+    cpSync(join(assets, 'module-pack-register.mjs'), join(packDir, 'register.mjs'))
+    await buildModulePack(runtimeDir, { packPath: join(packDir, 'modules.bin') })
+  })
   writeFileSync(join(RUNTIME_ROOT, 'versions.json'), `${JSON.stringify({
     schemaVersion: 1,
     node: nodeVersion,
